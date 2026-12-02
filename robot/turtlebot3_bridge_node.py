@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Pont WiFi TurtleBot3 -> ESP32-C6-Touch-AMOLED-2.16.
+"""Pont WiFi TurtleBot3 -> ESP32-S3-RLCD-4.2.
 
 ROS 1 (Noetic, Raspberry Pi du TurtleBot3). Sert un socket TCP (defaut 0.0.0.0:8888)
 auquel l'ESP32 se connecte, et lui pousse : /battery_state, /scan (sous-echantillonne),
