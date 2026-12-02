@@ -1,65 +1,86 @@
 #include <Arduino.h>
 #include <lvgl.h>
 #include <esp_lcd_panel_io.h>
-#include <esp_lcd_panel_ops.h>
-#include <esp_lcd_panel_vendor.h>
 #include <esp_timer.h>
 #include <esp_heap_caps.h>
+#include <driver/spi_common.h>
+#include <driver/gpio.h>
 #include "config.h"
-#include "co5300_panel.h"
-#include "touch.h"
 #include "display.h"
 
-#define LCD_BIT_PER_PIXEL 16
 #define LVGL_TICK_PERIOD_MS 2
-#define DRAW_BUF_LINES 24
+#define FB_BYTES (LCD_H_RES * LCD_V_RES / 8)
 
-static esp_lcd_panel_handle_t panel_handle = NULL;
 static esp_lcd_panel_io_handle_t io_handle = NULL;
-static lv_display_t *disp = NULL;
+static uint8_t *fb = NULL;
 
-static const co5300_lcd_init_cmd_t lcd_init_cmds[] = {
-    {0x11, (uint8_t[]){0x00}, 0, 600},
-    {0xFE, (uint8_t[]){0x20}, 1, 0},
-    {0x19, (uint8_t[]){0x10}, 1, 0},
-    {0x1C, (uint8_t[]){0xA0}, 1, 0},
-    {0xFE, (uint8_t[]){0x00}, 1, 0},
-    {0xC4, (uint8_t[]){0x80}, 1, 0},
-    {0x3A, (uint8_t[]){0x55}, 1, 0},
-    {0x35, (uint8_t[]){0x00}, 1, 0},
-    {0x36, (uint8_t[]){0x30}, 1, 0},
-    {0x53, (uint8_t[]){0x20}, 1, 0},
-    {0x51, (uint8_t[]){0xFF}, 1, 0},
-    {0x63, (uint8_t[]){0xFF}, 1, 0},
-    {0x2A, (uint8_t[]){0x00, 0x00, 0x01, 0xDF}, 4, 0},
-    {0x2B, (uint8_t[]){0x00, 0x00, 0x01, 0xDF}, 4, 0},
-    {0x29, (uint8_t[]){0x00}, 0, 100},
-};
+static void lcd_cmd(uint8_t cmd) {
+    esp_lcd_panel_io_tx_param(io_handle, cmd, NULL, 0);
+}
+
+static void lcd_data(const uint8_t *data, size_t len) {
+    esp_lcd_panel_io_tx_param(io_handle, -1, data, len);
+}
+
+static void lcd_reset() {
+    gpio_set_level((gpio_num_t)PIN_LCD_RST, 1);
+    delay(50);
+    gpio_set_level((gpio_num_t)PIN_LCD_RST, 0);
+    delay(20);
+    gpio_set_level((gpio_num_t)PIN_LCD_RST, 1);
+    delay(50);
+}
+
+static void st7305_init() {
+    lcd_reset();
+    lcd_cmd(0xD6); { const uint8_t d[] = {0x17, 0x02}; lcd_data(d, 2); }
+    lcd_cmd(0xD1); { const uint8_t d[] = {0x01}; lcd_data(d, 1); }
+    lcd_cmd(0xC0); { const uint8_t d[] = {0x11, 0x04}; lcd_data(d, 2); }
+    lcd_cmd(0xC1); { const uint8_t d[] = {0x69, 0x69, 0x69, 0x69}; lcd_data(d, 4); }
+    lcd_cmd(0xC2); { const uint8_t d[] = {0x19, 0x19, 0x19, 0x19}; lcd_data(d, 4); }
+    lcd_cmd(0xC4); { const uint8_t d[] = {0x4B, 0x4B, 0x4B, 0x4B}; lcd_data(d, 4); }
+    lcd_cmd(0xC5); { const uint8_t d[] = {0x19, 0x19, 0x19}; lcd_data(d, 3); }
+    lcd_cmd(0xD8); { const uint8_t d[] = {0x80, 0xE9}; lcd_data(d, 2); }
+    lcd_cmd(0xB2); { const uint8_t d[] = {0x02}; lcd_data(d, 1); }
+    lcd_cmd(0xB3); { const uint8_t d[] = {0xE5, 0xF6, 0x05, 0x46, 0x77, 0x77, 0x77, 0x76, 0x45}; lcd_data(d, 9); }
+    lcd_cmd(0xB4); { const uint8_t d[] = {0x05, 0x46, 0x77, 0x77, 0x77, 0x76, 0x45}; lcd_data(d, 7); }
+    lcd_cmd(0xB2); { const uint8_t d[] = {0x32, 0x03, 0x1F}; lcd_data(d, 3); }
+    lcd_cmd(0xB7); { const uint8_t d[] = {0x13}; lcd_data(d, 1); }
+    lcd_cmd(0xB0); { const uint8_t d[] = {0x64}; lcd_data(d, 1); }
+    lcd_cmd(0x11);
+    delay(200);
+    lcd_cmd(0xC9); { const uint8_t d[] = {0x00}; lcd_data(d, 1); }
+    lcd_cmd(0x36); { const uint8_t d[] = {0x48}; lcd_data(d, 1); }
+    lcd_cmd(0x3A); { const uint8_t d[] = {0x11}; lcd_data(d, 1); }
+    lcd_cmd(0xC9); { const uint8_t d[] = {0x20}; lcd_data(d, 1); }
+    lcd_cmd(0xB8); { const uint8_t d[] = {0x29}; lcd_data(d, 1); }
+    lcd_cmd(0x21);
+    lcd_cmd(0x2A); { const uint8_t d[] = {0x12, 0x2B}; lcd_data(d, 2); }
+    lcd_cmd(0x2B); { const uint8_t d[] = {0x00, 0xC7}; lcd_data(d, 2); }
+    lcd_cmd(0x2C); { const uint8_t d[] = {0x00, 0xC7}; lcd_data(d, 2); }
+    lcd_cmd(0x35); { const uint8_t d[] = {0x00}; lcd_data(d, 1); }
+    lcd_cmd(0xD0); { const uint8_t d[] = {0xFF}; lcd_data(d, 1); }
+    lcd_cmd(0x38); { const uint8_t d[] = {0x29}; lcd_data(d, 1); }
+    memset(fb, 0xFF, FB_BYTES);
+}
 
 static void disp_flush(lv_display_t *d, const lv_area_t *area, uint8_t *px) {
-    lv_draw_sw_rgb565_swap(px, lv_area_get_width(area) * lv_area_get_height(area));
-    esp_lcd_panel_draw_bitmap(panel_handle, area->x1, area->y1, area->x2 + 1, area->y2 + 1, px);
-    lv_display_flush_ready(d);
-}
-
-static void disp_rounder(lv_event_t *e) {
-    lv_area_t *area = (lv_area_t *)lv_event_get_param(e);
-    uint16_t x1 = area->x1, x2 = area->x2, y1 = area->y1, y2 = area->y2;
-    area->x1 = (x1 >> 1) << 1;
-    area->y1 = (y1 >> 1) << 1;
-    area->x2 = ((x2 >> 1) << 1) + 1;
-    area->y2 = ((y2 >> 1) << 1) + 1;
-}
-
-static void touchpad_read(lv_indev_t *indev, lv_indev_data_t *data) {
-    uint16_t x = 0, y = 0;
-    if (touch_read(&x, &y)) {
-        data->point.x = x;
-        data->point.y = y;
-        data->state = LV_INDEV_STATE_PRESSED;
-    } else {
-        data->state = LV_INDEV_STATE_RELEASED;
+    const uint16_t *buf = (const uint16_t *)px;
+    int32_t w = lv_area_get_width(area);
+    for (int32_t y = area->y1; y <= area->y2; y++) {
+        for (int32_t x = area->x1; x <= area->x2; x++) {
+            uint32_t idx = (uint32_t)(x >> 2) * (LCD_H_RES >> 2) + (uint32_t)(y >> 1);
+            uint8_t bit = 7 - (uint8_t)(((x & 3) << 1) | (y & 1));
+            uint8_t mask = 1 << bit;
+            if (buf[(y - area->y1) * w + (x - area->x1)] < 0x7FFF) fb[idx] &= ~mask;
+            else fb[idx] |= mask;
+        }
     }
+    lcd_cmd(0x2A); { const uint8_t d[] = {0x12, 0x2B}; lcd_data(d, 2); }
+    lcd_cmd(0x2B); { const uint8_t d[] = {0x00, 0xC7}; lcd_data(d, 2); }
+    lcd_cmd(0x2C);
+    esp_lcd_panel_io_tx_color(io_handle, -1, fb, FB_BYTES);
+    lv_display_flush_ready(d);
 }
 
 static void tick_cb(void *arg) {
@@ -67,51 +88,43 @@ static void tick_cb(void *arg) {
 }
 
 void display_init() {
+    fb = (uint8_t *)heap_caps_malloc(FB_BYTES, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+
     spi_bus_config_t buscfg = {};
+    buscfg.miso_io_num = -1;
+    buscfg.mosi_io_num = PIN_LCD_MOSI;
     buscfg.sclk_io_num = PIN_LCD_SCLK;
-    buscfg.data0_io_num = PIN_LCD_D0;
-    buscfg.data1_io_num = PIN_LCD_D1;
-    buscfg.data2_io_num = PIN_LCD_D2;
-    buscfg.data3_io_num = PIN_LCD_D3;
-    buscfg.max_transfer_sz = LCD_H_RES * LCD_V_RES * LCD_BIT_PER_PIXEL / 8;
-    ESP_ERROR_CHECK(spi_bus_initialize(SPI2_HOST, &buscfg, SPI_DMA_CH_AUTO));
+    buscfg.quadwp_io_num = -1;
+    buscfg.quadhd_io_num = -1;
+    buscfg.max_transfer_sz = FB_BYTES;
+    ESP_ERROR_CHECK(spi_bus_initialize(LCD_SPI_HOST, &buscfg, SPI_DMA_CH_AUTO));
 
     esp_lcd_panel_io_spi_config_t io_config = {};
-    io_config.cs_gpio_num = (gpio_num_t)PIN_LCD_CS;
-    io_config.dc_gpio_num = GPIO_NUM_NC;
-    io_config.spi_mode = 0;
-    io_config.pclk_hz = 40 * 1000 * 1000;
-    io_config.trans_queue_depth = 2;
-    io_config.lcd_cmd_bits = 32;
+    io_config.dc_gpio_num = PIN_LCD_DC;
+    io_config.cs_gpio_num = PIN_LCD_CS;
+    io_config.pclk_hz = LCD_SPI_PCLK_HZ;
+    io_config.lcd_cmd_bits = 8;
     io_config.lcd_param_bits = 8;
-    io_config.flags.quad_mode = true;
-    ESP_ERROR_CHECK(esp_lcd_new_panel_io_spi((esp_lcd_spi_bus_handle_t)SPI2_HOST, &io_config, &io_handle));
+    io_config.spi_mode = 0;
+    io_config.trans_queue_depth = 10;
+    ESP_ERROR_CHECK(esp_lcd_new_panel_io_spi((esp_lcd_spi_bus_handle_t)LCD_SPI_HOST, &io_config, &io_handle));
 
-    co5300_vendor_config_t vendor_config = {};
-    vendor_config.init_cmds = lcd_init_cmds;
-    vendor_config.init_cmds_size = sizeof(lcd_init_cmds) / sizeof(lcd_init_cmds[0]);
-    vendor_config.flags.use_qspi_interface = 1;
+    gpio_config_t rst_conf = {};
+    rst_conf.intr_type = GPIO_INTR_DISABLE;
+    rst_conf.mode = GPIO_MODE_OUTPUT;
+    rst_conf.pin_bit_mask = (1ULL << PIN_LCD_RST);
+    rst_conf.pull_down_en = GPIO_PULLDOWN_DISABLE;
+    rst_conf.pull_up_en = GPIO_PULLUP_DISABLE;
+    ESP_ERROR_CHECK(gpio_config(&rst_conf));
 
-    esp_lcd_panel_dev_config_t panel_config = {};
-    panel_config.reset_gpio_num = GPIO_NUM_NC;
-    panel_config.rgb_ele_order = LCD_RGB_ELEMENT_ORDER_RGB;
-    panel_config.bits_per_pixel = LCD_BIT_PER_PIXEL;
-    panel_config.vendor_config = &vendor_config;
-    ESP_ERROR_CHECK(esp_lcd_new_panel_co5300(io_handle, &panel_config, &panel_handle));
-    ESP_ERROR_CHECK(esp_lcd_panel_init(panel_handle));
+    st7305_init();
 
     lv_init();
-    disp = lv_display_create(LCD_H_RES, LCD_V_RES);
+    lv_display_t *disp = lv_display_create(LCD_H_RES, LCD_V_RES);
     lv_display_set_flush_cb(disp, disp_flush);
-    size_t buf_size = LCD_H_RES * DRAW_BUF_LINES * (LCD_BIT_PER_PIXEL / 8);
-    uint8_t *buf1 = (uint8_t *)heap_caps_malloc(buf_size, MALLOC_CAP_DMA);
-    uint8_t *buf2 = (uint8_t *)heap_caps_malloc(buf_size, MALLOC_CAP_DMA);
-    lv_display_set_buffers(disp, buf1, buf2, buf_size, LV_DISPLAY_RENDER_MODE_PARTIAL);
-    lv_display_add_event_cb(disp, disp_rounder, LV_EVENT_INVALIDATE_AREA, NULL);
-
-    lv_indev_t *indev = lv_indev_create();
-    lv_indev_set_type(indev, LV_INDEV_TYPE_POINTER);
-    lv_indev_set_read_cb(indev, touchpad_read);
+    size_t buf_size = LCD_H_RES * LCD_V_RES * sizeof(lv_color_t);
+    uint8_t *lv_buf = (uint8_t *)heap_caps_malloc(buf_size, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    lv_display_set_buffers(disp, lv_buf, NULL, buf_size, LV_DISPLAY_RENDER_MODE_FULL);
 
     esp_timer_create_args_t tick_args = {};
     tick_args.callback = tick_cb;
@@ -122,11 +135,5 @@ void display_init() {
 }
 
 void display_set_brightness(uint8_t pct) {
-    if (pct > 100) pct = 100;
-    uint8_t v = (uint8_t)((pct * 255) / 100);
-    uint32_t cmd = 0x51;
-    cmd &= 0xFF;
-    cmd <<= 8;
-    cmd |= 0x02 << 24;
-    esp_lcd_panel_io_tx_param(io_handle, cmd, &v, 1);
+    (void)pct;
 }

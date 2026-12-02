@@ -3,5 +3,6 @@
 
 void voice_init();
 void voice_service();
+void voice_cmd_next();
 
 #endif

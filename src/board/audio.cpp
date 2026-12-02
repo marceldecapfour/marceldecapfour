@@ -111,6 +111,9 @@ static void es7210_init() {
 }
 
 bool audio_init() {
+    pinMode(PIN_SPK_AMP_EN, OUTPUT);
+    digitalWrite(PIN_SPK_AMP_EN, HIGH);
+
     i2s_chan_config_t chan_cfg = I2S_CHANNEL_DEFAULT_CONFIG(I2S_NUM_0, I2S_ROLE_MASTER);
     chan_cfg.dma_frame_num = 512;
     chan_cfg.dma_desc_num = 4;
