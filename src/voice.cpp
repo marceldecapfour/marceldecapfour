@@ -20,6 +20,10 @@ static void announce_next() {
     cycle_idx = (cycle_idx + 1) % VOICE_NB_CMDS;
 }
 
+void voice_cmd_next() {
+    if (sd_ok()) announce_next();
+}
+
 void voice_init() {
     last_announce_ms = millis();
 }
@@ -45,6 +49,7 @@ void voice_service() {
             audio_set_volume((uint8_t)line.substring(4).toInt());
         } else if (line == "help") {
             Serial.println("Commandes: rec1..rec4 (enregistre 4s), play1..play4, vol 0-100");
+            Serial.println("Appui long sur KEY = joue la commande vocale suivante");
         }
     }
     uint32_t now = millis();

@@ -4,9 +4,9 @@
 #include <lvgl.h>
 #include "config.h"
 #include "protocol.h"
-#include "board/pmic.h"
+#include "board/battery.h"
+#include "board/buttons.h"
 #include "board/display.h"
-#include "board/touch.h"
 #include "board/sdcard.h"
 #include "board/audio.h"
 #include "voice.h"
@@ -62,12 +62,9 @@ void setup() {
     Serial.begin(115200);
     Wire.begin(PIN_I2C_SDA, PIN_I2C_SCL, I2C_FREQ_HZ);
 
-    bool pmic_ok = pmic_init();
-    pmic_panel_power(true);
-    delay(300);
-
+    battery_init();
+    buttons_init();
     display_init();
-    touch_init();
     protocol_init(link_on_log);
     ui_init();
     ui_timer = lv_timer_create(ui_timer_cb, 100, NULL);
@@ -79,13 +76,22 @@ void setup() {
         voice_init();
     }
 
-    display_set_brightness(100);
-    Serial.printf("PMIC ok=%d  SD ok=%d  audio ok=%d  WiFi SSID=%s  robot=%s:%d\n", pmic_ok, sd, audio, WIFI_SSID, ROBOT_HOST, ROBOT_TCP_PORT);
+    Serial.printf("SD ok=%d  audio ok=%d  WiFi SSID=%s  robot=%s:%d\n", sd, audio, WIFI_SSID, ROBOT_HOST, ROBOT_TCP_PORT);
 }
 
 void loop() {
     link_service();
     voice_service();
+    switch (buttons_poll()) {
+    case BTN_KEY_SHORT:
+        ui_next_page();
+        break;
+    case BTN_KEY_LONG:
+        voice_cmd_next();
+        break;
+    default:
+        break;
+    }
     lv_timer_handler();
     delay(5);
 }

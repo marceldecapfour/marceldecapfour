@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Voice Mistral</string>
+    <string name="hint_question">Posez votre question…</string>
+    <string name="btn_send">Envoyer</string>
+</resources>
